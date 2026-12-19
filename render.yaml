@@ -1,8 +1,9 @@
-# Render Blueprint: WardVoice backend (FastAPI + MCP, Docker) and web app (Next.js).
+# Render Blueprint: WardVoice (Bolna edition) backend (FastAPI, Docker) and web app (Next.js).
+# After the first deploy, point the Bolna agents at the API: server/scripts/bolna_setup.py https://bolna-wardvoice-api.onrender.com
 # Deploy: Render dashboard → New → Blueprint → pick this repo, then fill in the secrets it asks for.
 services:
   - type: web
-    name: wardvoice-api
+    name: bolna-wardvoice-api
     runtime: docker
     dockerfilePath: ./Dockerfile
     plan: free
@@ -18,7 +19,7 @@ services:
       - key: TOOLS_SECRET
         sync: false
       - key: FAMILY_PORTAL_URL
-        value: https://wardvoice-web.onrender.com/family?as=family
+        value: https://bolna-wardvoice-web.onrender.com/family?as=family
       # Optional Supabase persistence (ward state survives restarts). Run supabase/schema.sql first.
       - key: SUPABASE_URL
         sync: false
@@ -26,21 +27,20 @@ services:
         sync: false
 
   - type: web
-    name: wardvoice-web
+    name: bolna-wardvoice-web
     runtime: node
     rootDir: web
     plan: free
     region: singapore
-    # Bun, not npm: agora-agent-uikit@1.1.0 ships a `workspace:*` dependency that only Bun resolves.
     buildCommand: bun install && bun run build
     startCommand: bun run start
     envVars:
-      # Hostname of wardvoice-api as Render actually named it (handles a random suffix); next.config.ts
+      # Hostname of bolna-wardvoice-api as Render actually named it (handles a random suffix); next.config.ts
       # turns it into https://<host>.onrender.com. Set AGENT_BACKEND_URL instead to override.
       - key: AGENT_BACKEND_HOST
         fromService:
           type: web
-          name: wardvoice-api
+          name: bolna-wardvoice-api
           property: host
       - key: NODE_VERSION
         value: "22"
