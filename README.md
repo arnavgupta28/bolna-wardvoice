@@ -8,6 +8,7 @@ Built on **[Bolna Voice AI](https://platform.bolna.ai)**. The browser talks to a
 
 <p align="center">
   <a href="https://bolna-wardvoice-web.onrender.com"><img src="https://img.shields.io/badge/Try_it_live-bolna--wardvoice--web.onrender.com-0B5FFF?style=for-the-badge" alt="Try WardVoice live"></a>
+  <a href="https://www.youtube.com/watch?v=DvFn6KTHZfo"><img src="https://img.shields.io/badge/Watch_demo-YouTube-FF0000?style=for-the-badge&logo=youtube&logoColor=white" alt="Watch the demo on YouTube"></a>
 </p>
 
 > **Live app:** https://bolna-wardvoice-web.onrender.com
@@ -18,6 +19,14 @@ Built on **[Bolna Voice AI](https://platform.bolna.ai)**. The browser talks to a
 > It runs on Render's free tier, so the first visit after a quiet spell can take about a minute to wake up.
 
 <p align="center"><img src="docs/screenshots/wardvoice_qr.png" width="180" alt="QR code for https://bolna-wardvoice-web.onrender.com"><br><sub>Scan to open WardVoice on your phone</sub></p>
+
+## Demo video
+
+<p align="center">
+  <a href="https://www.youtube.com/watch?v=DvFn6KTHZfo"><img src="https://img.youtube.com/vi/DvFn6KTHZfo/maxresdefault.jpg" width="720" alt="Watch the WardVoice demo on YouTube"></a>
+</p>
+
+▶️ **[Watch the demo on YouTube](https://www.youtube.com/watch?v=DvFn6KTHZfo)**
 
 | Doctor app | Voice round | Family app | Family email |
 |---|---|---|---|
