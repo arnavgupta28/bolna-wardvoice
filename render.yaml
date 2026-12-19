@@ -9,21 +9,14 @@ services:
     region: singapore
     healthCheckPath: /ward/state
     envVars:
-      - key: AGORA_APP_ID
+      - key: BOLNA_API_KEY
         sync: false
-      - key: AGORA_APP_CERTIFICATE
+      - key: BOLNA_DOCTOR_AGENT_ID
         sync: false
-      - key: MURF_API_KEY
+      - key: BOLNA_FAMILY_AGENTS
         sync: false
-      - key: MURF_VOICE_ID
-        value: en-IN-priya
-      - key: MURF_LOCALE
-        value: en-IN
-      - key: MURF_MODEL
-        value: FALCON
-      - key: OPENAI_MODEL
-        value: gpt-4o-mini
-      # MCP_ENDPOINT is derived from RENDER_EXTERNAL_URL (<this service>/mcp); set it only to override.
+      - key: TOOLS_SECRET
+        sync: false
       - key: FAMILY_PORTAL_URL
         value: https://wardvoice-web.onrender.com/family?as=family
       # Optional Supabase persistence (ward state survives restarts). Run supabase/schema.sql first.

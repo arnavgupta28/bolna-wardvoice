@@ -1,50 +1,26 @@
 'use client'
 
-import type { RTMClient } from 'agora-rtm'
+import { BolnaWebCall } from '@bolna/web-call'
 import { Loader2, Mic, MicOff, PhoneOff } from 'lucide-react'
-import dynamic from 'next/dynamic'
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 
 import { cn } from '@/lib/utils'
-import { type GetConfigResponse, getConfig, startAgent, stopAgent } from '@/services/api'
-import type { VoiceAgentState } from './VoiceSessionLive'
 import type { TranscriptLine } from './types'
 
-const VoiceSessionLive = dynamic(() => import('./VoiceSessionLive'), { ssr: false })
-
 export type VoicePhase = 'idle' | 'starting' | 'live' | 'error'
+export type VoiceAgentState = 'listening' | 'speaking'
 
-interface Session {
-  config: GetConfigResponse
-  rtm: RTMClient
-  agentId?: string
-}
-
-function waitForRtm(rtm: RTMClient, timeoutMs = 1500) {
-  return new Promise<void>((resolve) => {
-    const done = () => {
-      clearTimeout(t)
-      rtm.removeEventListener('status', onStatus)
-      resolve()
-    }
-    const onStatus = (s: { state?: string; newState?: string }) => {
-      if ((s.newState ?? s.state) === 'CONNECTED') done()
-    }
-    const t = setTimeout(done, timeoutMs)
-    rtm.addEventListener('status', onStatus as never)
-  })
-}
-
-async function teardown(s: Session | null) {
-  if (!s) return
-  if (s.agentId) await stopAgent(s.agentId).catch(() => {})
-  await s.rtm.logout().catch(() => {})
+const ERRORS: Record<string, string> = {
+  microphone_denied: 'Microphone blocked. Allow mic access and try again.',
+  at_capacity: 'All voice lines are busy. Try again in a moment.',
+  mint_failed: 'Could not reach the WardVoice server.',
+  autoplay_blocked: 'Tap the screen to allow audio, then retry.',
 }
 
 /**
- * Runs one Agora Conversational AI session (WardVoice scribe agent, Murf Falcon voice)
+ * Runs one Bolna web call (WardVoice scribe or family explainer)
  * for the round screen. Returns the live transcript, a status label for the VoiceCard,
- * and `slot`: the start/mute/end controls plus the hidden RTC session.
+ * and `slot`: the start/mute/end controls.
  */
 export function useVoiceRound({
   disabled,
@@ -60,60 +36,82 @@ export function useVoiceRound({
   startLabel?: string
 } = {}) {
   const [phase, setPhase] = useState<VoicePhase>('idle')
-  const [session, setSession] = useState<Session | null>(null)
   const [transcript, setTranscript] = useState<TranscriptLine[]>([])
   const [agentState, setAgentState] = useState<VoiceAgentState | null>(null)
   const [agentPresent, setAgentPresent] = useState(false)
   const [muted, setMuted] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const sessionRef = useRef<Session | null>(null)
+  const callRef = useRef<BolnaWebCall | null>(null)
+  const speakingUntil = useRef(0)
 
   const start = useCallback(async () => {
     setPhase('starting')
     setError(null)
     setTranscript([])
-    try {
-      const config = await getConfig()
-      const { default: AgoraRTM } = await import('agora-rtm')
-      const rtm: RTMClient = new AgoraRTM.RTM(config.app_id, config.uid)
-      const [agentId] = await Promise.all([
-        startAgent(config.channel_name, Number(config.agent_uid), Number(config.uid), 'pipeline', {
-          persona,
-          language,
-          patientId,
-        }),
-        (async () => {
-          await rtm.login({ token: config.token })
-          await waitForRtm(rtm)
-          await rtm.subscribe(config.channel_name)
-        })(),
-      ])
-      const s = { config, rtm, agentId }
-      sessionRef.current = s
-      setSession(s)
+    const qs = new URLSearchParams({ persona, language, patientId: patientId ?? 'P1' })
+    const call = new BolnaWebCall({ sessionUrl: `/api/bolna/session?${qs}`, transcript: 'interim' })
+    callRef.current = call
+    call.on('call-start', () => {
       setPhase('live')
+      setAgentPresent(true)
+    })
+    call.on('state-change', (st) => {
+      if (st === 'active') setPhase('live')
+    })
+    call.on('transcript', () => {
+      setTranscript(
+        call
+          .getTranscript()
+          .filter((l) => l.text?.trim())
+          .map((l) => ({ who: l.role === 'assistant' ? 'agent' : 'doctor', text: l.text, ts: String(l.id) })),
+      )
+    })
+    call.on('volume-level', (level) => {
+      const now = Date.now()
+      if (level > 0.03) speakingUntil.current = now + 400
+      setAgentState(now < speakingUntil.current ? 'speaking' : 'listening')
+    })
+    call.on('error', (e) => {
+      setError(ERRORS[e.code] ?? e.message)
+      setPhase('error')
+    })
+    call.on('call-end', ({ reason }) => {
+      if (callRef.current !== call) return
+      callRef.current = null
+      setAgentPresent(false)
+      setAgentState(null)
+      setMuted(false)
+      setPhase((p) => (p === 'error' ? p : 'idle'))
+      if (reason === 'failed') setError((e) => e ?? 'The call dropped. Try again.')
+    })
+    try {
+      await call.start()
     } catch (e) {
+      callRef.current = null
       setPhase('error')
       setError(e instanceof Error ? e.message : 'Could not start voice')
     }
   }, [persona, language, patientId])
 
   const stop = useCallback(async () => {
-    const s = sessionRef.current
-    sessionRef.current = null
-    setSession(null)
+    const call = callRef.current
+    callRef.current = null
     setAgentState(null)
     setAgentPresent(false)
     setMuted(false)
     setPhase('idle')
-    await teardown(s)
+    await call?.stop().catch(() => {})
   }, [])
 
-  // Leaving the screen ends the session (and stops the cloud agent).
+  useEffect(() => {
+    callRef.current?.setMuted(muted)
+  }, [muted])
+
+  // Leaving the screen ends the call.
   useEffect(
     () => () => {
-      teardown(sessionRef.current)
-      sessionRef.current = null
+      callRef.current?.stop().catch(() => {})
+      callRef.current = null
     },
     [],
   )
@@ -128,14 +126,10 @@ export function useVoiceRound({
             ? 'Mic muted'
             : agentState === 'speaking'
               ? 'WardVoice speaking…'
-              : agentState === 'thinking'
-                ? 'Updating the record…'
-                : 'Listening…'
+              : 'Listening…'
         : phase === 'error'
           ? 'Voice unavailable'
           : 'Voice off'
-
-  const onSessionError = useCallback((msg: string) => setError(msg), [])
 
   const slot: ReactNode = (
     <div className="mt-3">
@@ -175,21 +169,6 @@ export function useVoiceRound({
         </button>
       )}
       {error && <p className="mt-2 rounded-2xl bg-white/15 px-3 py-2 text-xs leading-snug">{error}</p>}
-      {session && (
-        <VoiceSessionLive
-          appId={session.config.app_id}
-          channel={session.config.channel_name}
-          token={session.config.token}
-          uid={session.config.uid}
-          agentUid={String(session.config.agent_uid)}
-          rtm={session.rtm}
-          muted={muted}
-          onTranscript={setTranscript}
-          onAgentState={setAgentState}
-          onAgentPresent={setAgentPresent}
-          onError={onSessionError}
-        />
-      )}
     </div>
   )
 

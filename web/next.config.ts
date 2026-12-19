@@ -25,16 +25,8 @@ const nextConfig: NextConfig = {
 
     return [
       {
-        source: '/api/get_config',
-        destination: `${backendUrl}/get_config`,
-      },
-      {
-        source: '/api/startAgent',
-        destination: `${backendUrl}/startAgent`,
-      },
-      {
-        source: '/api/stopAgent',
-        destination: `${backendUrl}/stopAgent`,
+        source: '/api/bolna/:path*',
+        destination: `${backendUrl}/bolna/:path*`,
       },
       {
         source: '/api/ward/:path*',

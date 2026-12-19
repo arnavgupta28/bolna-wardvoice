@@ -1,16 +1,14 @@
 # -*- coding: utf-8 -*-
 """
-Agora Agent & Token Service — MCP Recipe
+WardVoice backend for Bolna.
 
 HTTP APIs:
-- GET  /get_config     -> Generate connection config
-- POST /startAgent     -> Start agent with MCP tool calling
-- POST /stopAgent      -> Stop agent
+- POST /bolna/session    -> mint a Bolna web-call session (doctor scribe or family explainer)
+- POST /tools/{name}     -> WardVoice custom functions that Bolna calls during a call
+- /ward/*                -> ward state + touch fallback (polled by the apps)
 """
 import logging
 import os
-import random
-import time
 from typing import Any, Dict, Literal, Optional
 from dotenv import load_dotenv
 
@@ -23,8 +21,11 @@ from fastapi import APIRouter, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
-from agora_agent.agentkit.token import generate_convo_ai_token
-from agent import Agent
+from fastapi import Header, Request
+from fastapi.responses import JSONResponse
+
+import bolna
+import secrets
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -66,20 +67,11 @@ def _to_http_error(exc: Exception) -> HTTPException:
         return HTTPException(status_code=500, detail=str(exc))
     return HTTPException(status_code=500, detail=f"Internal error: {exc}")
 
-try:
-    agent = Agent()
-except ValueError as e:
-    logger.exception(
-        "Failed to initialize Agent. Check environment variables: %s", e,
-    )
-    agent = None
-
-
 # FastAPI application
 app = FastAPI(
-    title="Agora MCP Recipe Service",
+    title="WardVoice (Bolna)",
     version="1.0.0",
-    description="Agora Conversational AI with MCP tool calling",
+    description="WardVoice voice scribe on Bolna",
     lifespan=_lifespan,
 )
 
@@ -92,20 +84,6 @@ app.add_middleware(
 )
 
 router = APIRouter()
-
-
-# Request models
-class StartAgentRequest(BaseModel):
-    """Request body for POST /startAgent"""
-    channelName: str
-    rtcUid: int
-    userUid: int
-    parameters: Optional[Dict[str, Any]] = None
-    agentMode: Literal["pipeline", "realtime"] = "pipeline"
-    # "family" starts the read-only explainer for a patient's signed update, in the chosen language.
-    persona: Literal["doctor", "family"] = "doctor"
-    language: Literal["en", "hi", "kn", "ta", "bn", "mr"] = "en"
-    patientId: str = "P1"
 
 
 def family_context(patient_id: str) -> str:
@@ -131,118 +109,54 @@ def family_context(patient_id: str) -> str:
     return "\n".join(lines)
 
 
-class StopAgentRequest(BaseModel):
-    """Request body for POST /stopAgent"""
-    agentId: str
-
-
-# API endpoints
-def _generate_channel_name() -> str:
-    return f"mcp-{int(time.time())}-{random.randint(1000, 9999)}"
-
-
-@router.get("/get_config")
-async def get_config(
-    channel: Optional[str] = Query(default=None),
-    uid: Optional[int] = Query(default=None),
-):
-    """Generate connection configuration"""
-    if agent is None:
-        raise HTTPException(
-            status_code=500,
-            detail="Service not properly configured. Please check environment variables.",
-        )
-
-    try:
-        user_uid = random.randint(1000, 9999999) if uid is None or uid <= 0 else uid
-        agent_uid = str(random.randint(10000000, 99999999))
-        channel_name = channel or _generate_channel_name()
-
-        app_id = os.getenv("AGORA_APP_ID")
-        app_certificate = os.getenv("AGORA_APP_CERTIFICATE")
-
-        token = generate_convo_ai_token(
-            app_id=app_id,
-            app_certificate=app_certificate,
-            channel_name=channel_name,
-            uid=user_uid,
-            token_expire=3600,
-        )
-
-        config_data = {
-            "app_id": app_id,
-            "token": token,
-            "uid": str(user_uid),
-            "channel_name": channel_name,
-            "agent_uid": agent_uid,
-        }
-
-        return {
-            "code": 0,
-            "data": config_data,
-            "msg": "success",
-        }
-    except Exception as e:
-        _log_route_error("/get_config", e, channel=channel, uid=uid)
-        raise _to_http_error(e)
-
-
-@router.post("/startAgent")
-async def start_agent(request: StartAgentRequest):
-    """Start agent with MCP tool calling in a channel"""
-    if agent is None:
-        raise HTTPException(
-            status_code=500,
-            detail="Service not properly configured. Please check environment variables.",
-        )
-
-    try:
-        output_audio_codec = None
-        if request.parameters:
-            output_audio_codec = request.parameters.get("output_audio_codec")
-
-        result = await agent.start(
-            channel_name=request.channelName,
-            agent_uid=request.rtcUid,
-            user_uid=request.userUid,
-            output_audio_codec=output_audio_codec,
-            agent_mode=request.agentMode,
-            persona=request.persona,
-            language=request.language,
-            family_context=family_context(request.patientId) if request.persona == "family" else "",
-        )
-        return {"code": 0, "msg": "success", "data": result}
-    except Exception as e:
-        _log_route_error(
-            "/startAgent",
-            e,
-            channelName=request.channelName,
-            rtcUid=request.rtcUid,
-            userUid=request.userUid,
-        )
-        raise _to_http_error(e)
-
-
-@router.post("/stopAgent")
-async def stop_agent(request: StopAgentRequest):
-    """Stop agent by ID"""
-    if agent is None:
-        raise HTTPException(
-            status_code=500,
-            detail="Service not properly configured. Please check environment variables.",
-        )
-
-    try:
-        await agent.stop(request.agentId)
-        return {"code": 0, "msg": "success"}
-    except Exception as e:
-        _log_route_error("/stopAgent", e, agentId=request.agentId)
-        raise _to_http_error(e)
-
-
 class WardActionRequest(BaseModel):
     action: str
     payload: Dict[str, Any] = {}
+
+
+@router.post("/bolna/session")
+async def bolna_session(
+    persona: Literal["doctor", "family"] = Query(default="doctor"),
+    language: Literal["en", "hi", "kn", "ta", "bn", "mr"] = Query(default="en"),
+    patientId: str = Query(default="P1"),
+):
+    """Mint a single-use Bolna web-call session. The bn- key never leaves the server."""
+    from ward import now
+
+    n = now()
+    user_data: Dict[str, Any] = {"today": n.strftime("%A %d %B %Y"), "time": n.strftime("%H:%M")}
+    if persona == "family":
+        agent_id = bolna.family_agent_ids().get(language) or bolna.family_agent_ids().get("en")
+        user_data["family_context"] = family_context(patientId)
+    else:
+        agent_id = os.getenv("BOLNA_DOCTOR_AGENT_ID")
+    if not agent_id:
+        raise HTTPException(status_code=500, detail="Bolna agent id not configured. Run server/scripts/bolna_setup.py")
+    status, body = await bolna.mint_session(agent_id, user_data)
+    if status >= 400:
+        logger.error("Bolna session mint failed status=%s body=%s", status, body)
+    return JSONResponse(status_code=status, content=body)
+
+
+@router.post("/tools/{name}")
+async def bolna_tool(name: str, request: Request, authorization: Optional[str] = Header(default=None)):
+    """A WardVoice custom function, called by Bolna mid-call. Same ward rules as voice MCP and touch."""
+    secret = os.getenv("TOOLS_SECRET", "")
+    if not secret or not secrets.compare_digest(authorization or "", f"Bearer {secret}"):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    if name not in bolna.TOOLS:
+        raise HTTPException(status_code=404, detail=f"Unknown tool {name}")
+    try:
+        raw = await request.json()
+    except ValueError:
+        raw = dict(request.query_params)
+    try:
+        args = bolna.coerce_args(name, raw if isinstance(raw, dict) else {})
+    except (TypeError, ValueError) as exc:
+        return {"error": f"Invalid input: {exc}"}
+    result = getattr(mcp_server, name)(**args)
+    logger.info("[TOOL] %s %s -> %s", name, args, str(result)[:300])
+    return result
 
 
 @router.get("/ward/state")
@@ -278,7 +192,7 @@ async def ward_reset():
 app.include_router(router)
 
 # Mount the FastMCP streamable-HTTP server in-process (serves its own /mcp path).
-# Agora cloud reaches it at <public-url>/mcp — same process, same port as the
+# Kept for MCP clients; Bolna uses /tools/* instead.
 # token endpoints. Mounted last, so the server's own routes match first.
 app.mount("/", _mcp_asgi)
 

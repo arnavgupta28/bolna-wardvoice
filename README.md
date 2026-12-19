@@ -4,7 +4,23 @@
 
 **Doctors run ward rounds by voice, so they never touch a tablet with gloved hands. Every field is checked twice, and each family gets a plain-language daily update once the doctor signs off.**
 
-Build with Agora, Bengaluru 2026 · Track 3: AI Agents That Get Things Done.
+**This is the Bolna edition.** The voice pipeline (speech-to-text, LLM and voice) runs on [Bolna](https://platform.bolna.ai): the browser talks to a Bolna agent through `@bolna/web-call`, and the agent calls WardVoice's ward tools over HTTP. The live link and video below show the earlier Agora edition; the app and the flows are the same.
+
+## Run the Bolna edition
+
+1. In `server/.env.local`, set `BOLNA_API_KEY` (platform.bolna.ai → Developers → API Keys).
+2. `bun run setup`
+3. Expose the backend so Bolna can call the tools: `cloudflared tunnel --url http://localhost:8000`
+4. Create the agents: `cd server && venv/bin/python scripts/bolna_setup.py https://<tunnel-url>`. This makes one doctor scribe with 10 tools and six family explainers (en, hi, kn, ta, bn, mr) and saves their ids. Re-run it whenever the tunnel URL changes.
+5. `bun run dev`, open http://localhost:3000/doctor?as=doctor, open Bed 12 and tap **Start voice round**.
+
+| Piece | Bolna setting |
+|---|---|
+| LLM | OpenAI `gpt-5.4-mini` (override with `BOLNA_LLM_MODEL`) |
+| Speech-to-text | Deepgram `nova-3` for English, Sarvam `saaras:v4` for Indian languages |
+| Voice | Sarvam `bulbul:v3`, voice Suhani, in every language |
+| Tools | 10 custom functions → `POST /tools/<name>`, protected by `TOOLS_SECRET` |
+
 
 <p align="center">
   <a href="https://wardvoice-web.onrender.com"><img src="https://img.shields.io/badge/Try_it_live-wardvoice--web.onrender.com-0B5FFF?style=for-the-badge" alt="Try WardVoice live"></a>
